@@ -1,4 +1,22 @@
 export const en = {
+  chooseLocalFile: "Choose a file on this device…",
+  backupHeading: "Order backups",
+  backupActions: "Back up or restore ordering",
+  backupHelp: "Export recorded folder orders to a JSON file, or select a backup to preview its contents.",
+  exportBackup: "Export order backup…",
+  restoreBackup: "Restore from backup…",
+  shareFile: "Share or save file…",
+  saveFile: "Download JSON file",
+  backupFolder: "Save in a vault folder…",
+  backupSaved: "Backup saved to",
+  backupWriteError: "Could not export the backup. Check the destination and try again.",
+  restoreSummary: "Folders in backup: {total}. Found locally: {matched} folders and {items} entries. Skipped (excluded): {skipped}.",
+  restoreHelp: "Only recorded orders change. New items stay after the restored items. Paths missing locally retain their ranks for later sync. Restored order may sync to other devices.",
+  exportFirst: "Back up current order first…",
+  confirmRestore: "Restore {count} folder orders",
+  restoreDone: "Folder orders restored",
+  invalidBackup: "Select a valid Quiet Tree order backup (version 1).",
+  previewChanged: "Ordering changed since the preview. Review the updated preview before restoring.",
   compatibilityError:
     "Quiet Tree paused this explorer interaction because a native interface failed. Reload the plugin after updating Obsidian.",
   lifted: "Lifted",
@@ -9,7 +27,7 @@ export const en = {
   positionFirst: "First position",
   interaction: "Dragging",
   general: "General",
-  ordering: "Ordering",
+  advanced: "Advanced",
   details: "Show details",
   interactionHelp:
     "Hold for the configured delay, then move at least 4 pixels to lift. A normal click still opens the item.",
@@ -41,7 +59,6 @@ export const en = {
   noAttachment:
     "No single attachment directory is configured (root or current-note folders are not excluded automatically).",
   reload: "Reload plugin data",
-  reset: "Restore native order for this folder",
   ready: "Plugin data reloaded",
   error: "Quiet Tree: could not apply the change. Check the plugin data.json file.",
   savePending:
@@ -70,7 +87,7 @@ export const en = {
     "The data changed while recovery was open. Reload plugin data before trying again; nothing was reset.",
   unavailable:
     "This Obsidian version exposes no compatible native file explorer. Sorting was not attached.",
-  locked: "This directory is excluded from custom sorting.",
+  locked: "This folder uses native sorting.",
   moving: "Dragging",
   hold: "Hold to drag",
   cancel: "Release outside the list or press Esc to cancel",
@@ -91,10 +108,27 @@ export const en = {
     "Sorting could not be saved, and the file could not be moved back. Check its current location before continuing.",
   readError:
     "The plugin data.json cannot be read. The last valid order is retained; fix the file to continue.",
-  resetDone: "Native order restored for this folder",
 } as const;
 export type TextKey = keyof typeof en;
 const zh: Record<TextKey, string> = {
+  chooseLocalFile: "选择设备中的文件…",
+  backupHeading: "排序备份",
+  backupActions: "备份或恢复排序",
+  backupHelp: "将已记录的目录顺序导出为 JSON 文件，或选择备份预览恢复范围。",
+  exportBackup: "导出排序备份…",
+  restoreBackup: "从备份恢复…",
+  shareFile: "分享或保存文件…",
+  saveFile: "下载 JSON 文件",
+  backupFolder: "保存到库内目录…",
+  backupSaved: "备份已保存到",
+  backupWriteError: "导出备份失败，请检查保存位置后重试。",
+  restoreSummary: "备份包含 {total} 个目录，本机匹配到 {matched} 个目录、{items} 个条目。因排除而跳过 {skipped} 个目录。",
+  restoreHelp: "仅更新备份涉及的排序记录。新增项保留在末尾，暂缺的路径保留顺位以待同步。恢复后的排序可能同步到其他设备。",
+  exportFirst: "先导出当前排序…",
+  confirmRestore: "恢复这 {count} 个目录的排序",
+  restoreDone: "目录排序已恢复",
+  invalidBackup: "请选择有效的 Quiet Tree 排序备份（格式版本 1）。",
+  previewChanged: "排序在预览后已变化，请检查更新后的预览再恢复。",
   lifted: "已拿起",
   chooseHint: "移到后松手",
   positionBetween: "{previous} 与 {next} 之间",
@@ -103,7 +137,7 @@ const zh: Record<TextKey, string> = {
   positionFirst: "第一个位置",
   interaction: "拖拽交互",
   general: "通用",
-  ordering: "排序",
+  advanced: "高级",
   details: "查看说明",
   interactionHelp: "按住达到设置的延迟后，再移动至少 4 像素即可提起。普通点击仍然打开条目。",
   interactionHelpMobile:
@@ -131,7 +165,6 @@ const zh: Record<TextKey, string> = {
   attachment: "加入当前附件目录",
   noAttachment: "当前没有独立的附件目录（不会自动排除根目录或相对当前笔记的目录）。",
   reload: "重新加载插件数据",
-  reset: "恢复此目录的原生排序",
   ready: "插件数据已重新加载",
   error: "Quiet Tree：未能应用更改，请检查插件的 data.json。",
   savePending:
@@ -158,7 +191,7 @@ const zh: Record<TextKey, string> = {
   compatibilityError:
     "原生接口异常，Quiet Tree 已暂停当前列表的拖动。更新 Obsidian 后可重新加载插件。",
   unavailable: "当前 Obsidian 的原生文件列表接口不兼容，尚未接入排序。",
-  locked: "此目录已排除，不参与自定义排序。",
+  locked: "此目录使用原生排序。",
   moving: "正在拖拽",
   hold: "长按拖拽",
   cancel: "移出列表松手或按 Esc 取消",
@@ -177,7 +210,6 @@ const zh: Record<TextKey, string> = {
   changed: "拖拽期间列表发生变化，请重新拖动。",
   rollbackFailed: "排序保存失败，且文件未能移回原位置。请检查文件当前位置后再继续。",
   readError: "无法读取插件的 data.json。暂时保留上次有效排序，修复文件后即可继续。",
-  resetDone: "已恢复此目录的原生排序",
 };
 export function translate(language: string, key: TextKey): string {
   return language.startsWith("zh") ? zh[key] : en[key];

@@ -30,11 +30,21 @@
     view
       .getSortedFolderItems(vault.getAbstractFileByPath(path(name)))
       .map((item) => item.file.name);
+  async function clearFixtureRanks(folderPath) {
+    await p.flushChanges();
+    await p.store.update((order) => {
+      delete order[folderPath];
+      return order;
+    });
+    p.stable.forget(folderPath);
+    p.seedBaselines(folderPath);
+    p.refresh();
+  }
   async function folder(name, files = ["B.md", "D.md", "F.md"], manual) {
     await vault.createFolder(path(name));
     for (const file of files) await vault.create(path(name) + "/" + file, "");
     await settle();
-    await p.resetFolder(path(name));
+    await clearFixtureRanks(path(name));
     if (manual) {
       await p.store.update((order) => {
         order[path(name)] = manual;
@@ -159,7 +169,7 @@
     await vault.create(path("Parent") + "/Sub/B.md", "");
     await vault.create(path("Parent") + "/Sub/D.md", "");
     await settle();
-    await p.resetFolder(path("Parent") + "/Sub");
+    await clearFixtureRanks(path("Parent") + "/Sub");
     const rawBeforeReload = await vault.adapter.read(p.manifest.dir + "/data.json");
     await app.plugins.unloadPlugin("quiet-tree");
     await app.plugins.loadPlugin("quiet-tree");
@@ -249,13 +259,6 @@
     check(
       equal(names("Sync"), ["Z.md", "D.md", "B.md"]),
       "an arriving synced snapshot determines ranks even with a pending create",
-    );
-    await p.resetFolder(path("Sync"));
-    await rename("Sync", "B.md", "0.md");
-    await settle();
-    check(
-      equal(names("Sync"), ["0.md", "D.md", "Z.md"]),
-      "reset restores native baseline for the next rename",
     );
   } finally {
     p.cancelDrags();

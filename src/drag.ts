@@ -4,7 +4,7 @@ import { contains, makeBoundaryPicker, pickerHit, type BoundaryPicker } from "..
 import { isNoopMove, targetKey } from "../lib/explorer-model";
 import type QuietTreePlugin from "./main";
 import { snapshot, type NativeExplorer, type Snapshot } from "./native";
-import { excluded, parentPath } from "./order";
+import { parentPath } from "./order";
 import { destinationLabel, displayName } from "./presentation";
 
 type Press = {
@@ -328,7 +328,7 @@ export class DragController {
       const allowed =
         !this.view.searchQuery &&
         path !== "/" &&
-        !excluded(parentPath(path), this.plugin.settings.excluded);
+        !this.plugin.sortLocked(parentPath(path));
       let handle = el.querySelector<HTMLElement>(":scope > .qt-handle");
       el.classList.toggle("qt-sortable", allowed);
       if (!allowed || this.plugin.settings.trigger !== "handle") {
@@ -699,7 +699,7 @@ export class DragController {
       );
       if (
         this.hit.target &&
-        excluded(this.hit.target.parentId ?? "/", this.plugin.settings.excluded)
+        this.plugin.sortLocked(this.hit.target.parentId ?? "/")
       )
         this.hit = { ...emptyHit, invalid: this.plugin.t("locked") };
       if (this.hit.band && this.hit.candidates.length > 1) {
@@ -730,7 +730,7 @@ export class DragController {
         this.picker = null;
       }
     }
-    if (this.hit.target && excluded(this.hit.target.parentId ?? "/", this.plugin.settings.excluded))
+    if (this.hit.target && this.plugin.sortLocked(this.hit.target.parentId ?? "/"))
       this.hit = {
         ...this.hit,
         target: null,

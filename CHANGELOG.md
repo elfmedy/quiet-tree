@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- Export saved folder orders to a JSON file from settings. Preview a backup before restoring it. Restore keeps newer entries and skips excluded directories.
+- Reordering within a folder is silent. Cross-folder drops still show the destination and confirm the move. Mouse and touch cancellation keep their existing feedback.
+- Remove the folder menu action for restoring native order and the root reset command. Folders that followed native sorting in the preview build keep their visible order on upgrade.
+
 ## 0.5.0
 
 - Append newly created files and folders, and files moved in through native operations, after existing entries. Explicit Quiet Tree drop positions still take priority.

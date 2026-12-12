@@ -44,6 +44,8 @@ In Obsidian, open **Settings → Community plugins → Browse**, search for **Qu
 
 ## Make it yours
 
+Use **Order backups** to export recorded, active manual orders as JSON. Preview a backup before restoring it, with the option to export the current order first. Restoration keeps newer items and ranks for paths still syncing, and skips excluded folders.
+
 Choose English or Chinese, whole-row or handle dragging, and your preferred hold delay. On desktop, you can exclude folders such as `assets`; mobile uses the same saved exclusions.
 
 Settings and ordering live together in the plugin’s `data.json`. For sync setup, data recovery, and compatibility details, see the [usage and data guide (中文)](docs/guide.zh-CN.md).

@@ -6,6 +6,8 @@ export interface Settings {
   delay: number;
   mouseDelay: number;
   excluded: string[];
+  /** Unconverted paths written by the unreleased folder-mode build. */
+  pendingNativeFolders: string[];
 }
 
 /** Accept only known, well-typed fields from editable plugin data. */
@@ -30,6 +32,19 @@ export function readSettings(data: unknown): Partial<Settings> {
       }
     }
   }
+  if (Array.isArray(raw.nativeFolders)) {
+    const paths: unknown[] = raw.nativeFolders;
+    try {
+      if (
+        paths.every(
+          (p): p is string => typeof p === "string" && (p === "/" || relativePath(p) === p),
+        )
+      )
+        result.pendingNativeFolders = [...new Set(paths)];
+    } catch {
+      /* Ignore a malformed settings field as for exclusion rules. */
+    }
+  }
   return result;
 }
 
@@ -41,6 +56,7 @@ export function loadSettings(data: unknown, excluded: string[]): Settings {
     delay: 500,
     mouseDelay: 200,
     excluded,
+    pendingNativeFolders: [],
     ...stored,
   };
 }

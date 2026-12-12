@@ -1,14 +1,11 @@
-(async () => {
-  if (app.vault.getName() !== "Obsidian Sandbox") throw Error("Sandbox required");
-  const p = app.plugins.plugins["quiet-tree"];
+async function verifyDragFeedback(p, base) {
+  const source = base + "/A/C.md";
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const checks = [];
   const check = (value, label) => {
     if (!value) throw Error(label);
     checks.push(label);
   };
-  const base = "Quiet Tree 交互测试",
-    source = base + "/A/C.md";
   for (const path of [base, base + "/A", base + "/D"])
     if (!app.vault.getAbstractFileByPath(path)) await app.vault.createFolder(path);
   for (const name of ["B", "C"])
@@ -195,7 +192,12 @@
       !p.store.error && p.store.order[base + "/A"][0] === "C.md",
       "Sandbox reorder saves successfully after data conversion",
     );
-    await p.move(view, source, { parentId: base + "/A", beforeId: null, depth: 2, kind: "insert" });
+    await p.move(view, source, {
+      parentId: base + "/A",
+      beforeId: null,
+      depth: 2,
+      kind: "insert",
+    });
     check(
       (await app.vault.adapter.read(p.manifest.dir + "/data.json")) === before,
       "Restore test ordering without affecting existing orders",
@@ -204,6 +206,30 @@
   } finally {
     drag.cancel();
     p.settings.trigger = trigger;
+    p.refresh();
+  }
+}
+
+(async () => {
+  if (app.vault.getName() !== "Obsidian Sandbox") throw Error("Sandbox required");
+  const p = app.plugins.plugins["quiet-tree"];
+  await p.flushChanges();
+  const previousRoot = p.store.order["/"]?.slice();
+  const sidebarCollapsed = app.workspace.leftSplit.collapsed;
+  const base = "QT-drag-" + crypto.randomUUID();
+  try {
+    return await verifyDragFeedback(p, base);
+  } finally {
+    const owned = app.vault.getFolderByPath(base);
+    if (owned) await app.vault.delete(owned, true);
+    await p.flushChanges();
+    await p.store.update((order) => {
+      if (previousRoot) order["/"] = previousRoot;
+      else delete order["/"];
+      return order;
+    });
+    p.stable.forget("/");
+    if (sidebarCollapsed) app.workspace.leftSplit.collapse();
     p.refresh();
   }
 })();

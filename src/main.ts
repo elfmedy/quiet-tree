@@ -8,7 +8,7 @@ import {
   type App,
 } from "obsidian";
 import type { DropTarget } from "../lib/explorer-model";
-import { attachSort, compatibleExplorer, type NativeExplorer } from "./native";
+import { attachSort, compatibleExplorer, readNativeSequence, type NativeExplorer } from "./native";
 import { DragController } from "./drag";
 import {
   attachmentExclusion,
@@ -24,6 +24,7 @@ import { translate, type TextKey } from "./i18n";
 import { ExplorerSettingsTab } from "./settings";
 import type { Settings } from "./settings-data";
 import { DataStore } from "./data";
+import { makeBackup, planRestore, type OrderBackup } from "./backup";
 import { OrderEditor, StableOrder, type FileChange, type StableChange } from "./stable-order";
 
 // Obsidian does not await onunload(). Coordinate only this plugin's asynchronous
@@ -44,6 +45,15 @@ export default class QuietTreePlugin extends Plugin {
   private busy = false;
   private moving?: Promise<void>;
   private refreshTimer = 0;
+  private conversionTimer = 0;
+  private scheduleConversion = () => {
+    if (this.conversionTimer || this.store.error || !this.alive) return;
+    this.conversionTimer = window.setTimeout(() => {
+      void this.reload().finally(() => {
+        this.conversionTimer = 0;
+      });
+    }, 0);
+  };
   private changeTimer = 0;
   private changes: StableChange[] = [];
   private stable = new StableOrder();
@@ -107,6 +117,16 @@ export default class QuietTreePlugin extends Plugin {
         },
       },
       this.attachmentRules(),
+      (path) => {
+        if (!this.app.workspace.layoutReady) return;
+        const folder = this.app.vault.getAbstractFileByPath(path);
+        if (!(folder instanceof TFolder)) return;
+        for (const leaf of this.app.workspace.getLeavesOfType("file-explorer")) {
+          if (leaf.isDeferred || !compatibleExplorer(leaf.view)) continue;
+          const names = readNativeSequence(leaf.view, folder);
+          if (names) return names;
+        }
+      },
     );
     this.settings = this.store.settings;
     try {
@@ -114,7 +134,7 @@ export default class QuietTreePlugin extends Plugin {
     } catch (error) {
       this.report(error, "readError");
     }
-    this.stable.rebase(this.store.order, this.changes, this.store.rules);
+    this.rebase();
     this.alive = true;
     this.settingsTab = new ExplorerSettingsTab(this.app, this);
     this.addSettingTab(this.settingsTab);
@@ -122,11 +142,6 @@ export default class QuietTreePlugin extends Plugin {
       id: "reload-order",
       name: this.t("reload"),
       callback: () => void this.reload(true),
-    });
-    this.addCommand({
-      id: "reset-root-order",
-      name: `${this.t("reset")} — ${this.t("root")}`,
-      callback: () => void this.resetFolder("/"),
     });
     this.registerEvent(this.app.workspace.on("layout-change", () => this.syncViews()));
     this.app.workspace.onLayoutReady(() => {
@@ -153,23 +168,12 @@ export default class QuietTreePlugin extends Plugin {
         this.queueChange({ kind: "create", path: file.path });
       }),
     );
-    this.registerEvent(
-      this.app.workspace.on("file-menu", (menu, file) => {
-        const path = file instanceof TFolder ? file.path : (file.parent?.path ?? "/");
-        if (!excluded(path, this.settings.excluded))
-          menu.addItem((item) =>
-            item
-              .setTitle(this.t("reset"))
-              .setIcon("list-restart")
-              .onClick(() => this.resetFolder(path)),
-          );
-      }),
-    );
     this.registerInterval(window.setInterval(() => this.syncViews(), 2000));
     if (this.changes.length) this.scheduleChanges();
   }
   onunload() {
     this.alive = false;
+    window.clearTimeout(this.conversionTimer);
     window.clearTimeout(this.refreshTimer);
     window.clearTimeout(this.changeTimer);
     const handoff: Handoff = { task: Promise.resolve(), remaining: [] };
@@ -193,6 +197,8 @@ export default class QuietTreePlugin extends Plugin {
     const key = error instanceof Error ? error.message : "";
     const known: TextKey[] = [
       "invalidPath",
+      "invalidBackup",
+      "previewChanged",
       "invalidJson",
       "newerDataVersion",
       "missingLegacyOrder",
@@ -210,7 +216,7 @@ export default class QuietTreePlugin extends Plugin {
   async saveSettings(patch: Partial<Settings>) {
     await this.flushChanges();
     await this.store.saveSettings(patch);
-    this.stable.rebase(this.store.order, this.changes, this.store.rules);
+    this.rebase();
     this.seedBaselines();
     this.refresh();
   }
@@ -218,7 +224,14 @@ export default class QuietTreePlugin extends Plugin {
     // A newly loaded/created parent may not have been sorted by the native view yet.
     const parent = parentPath(change.kind === "rename" ? change.to : change.path);
     if (!this.stable.has(parent) && change.kind !== "delete") this.seedBaselines(parent);
-    this.changes.push(this.stable.stage(change, this.store.order, this.store.rules));
+    this.changes.push(
+      this.stable.stage(
+        change,
+        this.store.order,
+        this.store.rules,
+        this.settings.pendingNativeFolders,
+      ),
+    );
     this.scheduleChanges();
   }
   private scheduleChanges() {
@@ -246,9 +259,10 @@ export default class QuietTreePlugin extends Plugin {
       this.stable.startBatch();
       try {
         await this.store.update((order, settings) => {
-          const editor = new OrderEditor(order, settings.excluded);
+          const editor = new OrderEditor(order, settings.excluded, settings.pendingNativeFolders);
           for (const change of batch) editor.apply(change);
           settings.excluded = editor.rules;
+          settings.pendingNativeFolders = editor.pendingNativeFolders;
           return editor.result();
         });
       } catch (error) {
@@ -256,7 +270,13 @@ export default class QuietTreePlugin extends Plugin {
         this.changes = [...batch, ...this.changes];
         throw error;
       }
-      this.stable.accept(this.store.order, this.changes, this.store.rules, batch);
+      this.stable.accept(
+        this.store.order,
+        this.changes,
+        this.store.rules,
+        batch,
+        this.settings.pendingNativeFolders,
+      );
       this.refresh();
     }
   }
@@ -331,7 +351,13 @@ export default class QuietTreePlugin extends Plugin {
       }
       let restore: (() => void) | undefined;
       try {
-        restore = attachSort(view, this.store, (error) => this.viewError(view, error), this.stable);
+        restore = attachSort(
+          view,
+          this.store,
+          (error) => this.viewError(view, error),
+          this.stable,
+          this.scheduleConversion,
+        );
         this.views.set(view, {
           restore,
           drag: new DragController(this, view),
@@ -365,14 +391,36 @@ export default class QuietTreePlugin extends Plugin {
         for (const child of folder.children) if (child instanceof TFolder) folders.push(child);
     }
   }
+  private rebase() {
+    this.stable.rebase(
+      this.store.order,
+      this.changes,
+      this.store.rules,
+      this.settings.pendingNativeFolders,
+    );
+  }
+  private async loadOrder() {
+    const previous = this.settings.pendingNativeFolders;
+    const changed = await this.store.load();
+    this.rebase();
+    if (changed) {
+      const oldModes = new Set(previous);
+      const newModes = new Set(this.settings.pendingNativeFolders);
+      for (const path of new Set([...oldModes, ...newModes])) {
+        if (oldModes.has(path) === newModes.has(path)) continue;
+        this.stable.forget(path);
+        if (!newModes.has(path)) this.seedBaselines(path);
+      }
+    }
+    return changed;
+  }
   async reload(notify = false, external = false) {
     if (!this.alive) return;
     const hadError = !!this.store.error;
     try {
       if (!external) await this.flushChanges();
       this.syncViews();
-      const changed = await this.store.load();
-      this.stable.rebase(this.store.order, this.changes, this.store.rules);
+      const changed = await this.loadOrder();
       if (changed || hadError) {
         this.refresh();
         this.settingsTab.refreshSettings();
@@ -384,21 +432,55 @@ export default class QuietTreePlugin extends Plugin {
       this.settingsTab.refreshSettings();
     }
   }
-  async resetFolder(path: string) {
-    try {
-      await this.flushChanges();
-      await this.store.update((order) => {
-        delete order[path];
-        return order;
-      });
-      this.stable.forget(path);
-      this.stable.rebase(this.store.order, this.changes, this.store.rules);
-      this.seedBaselines(path);
+  sortLocked(path: string): boolean {
+    return (
+      excluded(path, this.stable.rules(this.store.rules)) ||
+      this.stable.awaitsConversion(path, this.settings.pendingNativeFolders)
+    );
+  }
+  private async readLatestOrder() {
+    await this.flushChanges();
+    if (await this.loadOrder()) {
       this.refresh();
-      new Notice(this.t("resetDone"));
-    } catch (error) {
-      this.report(error);
     }
+  }
+  async exportOrder() {
+    await this.readLatestOrder();
+    return makeBackup(
+      Object.fromEntries(
+        Object.entries(this.store.order).filter(
+          ([path]) => !this.settings.pendingNativeFolders.includes(path),
+        ),
+      ),
+    );
+  }
+  private displayedNames = (path: string): string[] => {
+    const view = [...this.views.keys()].find((candidate) => !candidate.searchQuery);
+    if (!view) return [];
+    const folder = this.app.vault.getAbstractFileByPath(path);
+    return folder instanceof TFolder
+      ? view.getSortedFolderItems(folder).map((item) => item.file.name)
+      : [];
+  };
+  async previewBackup(backup: OrderBackup) {
+    await this.readLatestOrder();
+    return planRestore(backup, this.store.order, this.settings, this.displayedNames);
+  }
+  async restoreBackup(backup: OrderBackup, signature: string) {
+    this.cancelDrags();
+    await this.flushChanges();
+    await this.store.update((order, settings) => {
+      const plan = planRestore(backup, order, settings, this.displayedNames);
+      if (plan.signature !== signature) throw new Error("previewChanged");
+      settings.pendingNativeFolders = settings.pendingNativeFolders.filter(
+        (path) => !Object.hasOwn(plan.updates, path),
+      );
+      return Object.assign(order, plan.updates);
+    });
+    for (const path of Object.keys(backup.folders)) this.stable.forget(path);
+    this.rebase();
+    this.seedBaselines();
+    this.refresh();
   }
   async resetInvalidData() {
     window.clearTimeout(this.changeTimer);
@@ -435,15 +517,13 @@ export default class QuietTreePlugin extends Plugin {
     let movedFile: TAbstractFile | null = null;
     let originalPath = "";
     try {
-      await this.store.load(); // Validate the file before changing any vault path.
-      this.stable.rebase(this.store.order, this.changes, this.store.rules);
+      await this.loadOrder(); // Validate the file before changing any vault path.
       const file = this.app.vault.getAbstractFileByPath(path);
       const destination = target.parentId ?? "/";
       const folder = this.app.vault.getAbstractFileByPath(destination);
       if (!file || !(folder instanceof TFolder)) throw new Error("changed");
       const source = file.parent?.path ?? "/";
-      if (excluded(source, this.settings.excluded) || excluded(destination, this.settings.excluded))
-        throw new Error("locked");
+      if (this.sortLocked(source) || this.sortLocked(destination)) throw new Error("locked");
       if (destination === path || destination.startsWith(path + "/")) throw new Error("changed");
       if (target.beforeId === path) return;
       if (
@@ -472,7 +552,19 @@ export default class QuietTreePlugin extends Plugin {
         }
       }
       await this.store.update((order, settings) => {
+        if (
+          [source, destination].some(
+            (dir) =>
+              excluded(dir, settings.excluded) || settings.pendingNativeFolders.includes(dir),
+          )
+        )
+          throw new Error("locked");
         if (source !== destination) {
+          settings.pendingNativeFolders = renameExclusions(
+            settings.pendingNativeFolders,
+            path,
+            nextPath,
+          );
           order = renameOrder(order, path, nextPath);
           settings.excluded = renameExclusions(settings.excluded, path, nextPath);
         }
@@ -488,9 +580,9 @@ export default class QuietTreePlugin extends Plugin {
         this.changes = this.stable.afterMove(path, nextPath, this.changes);
       this.stable.forget(source);
       this.stable.forget(destination);
-      this.stable.rebase(this.store.order, this.changes, this.store.rules);
+      this.rebase();
       this.refresh();
-      new Notice(this.t("moved"), 1500);
+      if (source !== destination) new Notice(this.t("moved"), 1500);
     } catch (error) {
       let failure = error;
       if (movedFile) {
@@ -499,7 +591,7 @@ export default class QuietTreePlugin extends Plugin {
         try {
           await this.app.fileManager.renameFile(movedFile, originalPath);
           this.changes = this.stable.afterRollback(from, originalPath, this.changes);
-          this.stable.rebase(this.store.order, this.changes, this.store.rules);
+          this.rebase();
         } catch (rollbackError) {
           console.error("[Quiet Tree] rollback", rollbackError);
           failure = new Error("rollbackFailed");

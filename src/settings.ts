@@ -1,11 +1,9 @@
 import {
-  FuzzySuggestModal,
   PluginSettingTab,
   Platform,
   Setting,
   Notice,
   Modal,
-  TFolder,
   setIcon,
   requireApiVersion,
   type App,
@@ -14,6 +12,8 @@ import {
 import type QuietTreePlugin from "./main";
 import { parseExclusions } from "./order";
 import { canResetData } from "./data";
+import { FolderPicker } from "./folder-picker";
+import { chooseBackup, openExport } from "./backup-ui";
 
 class ResetDataModal extends Modal {
   constructor(
@@ -46,35 +46,6 @@ class ResetDataModal extends Modal {
           }
         }),
       );
-  }
-}
-
-class FolderPicker extends FuzzySuggestModal<TFolder> {
-  constructor(
-    app: App,
-    private choose: (path: string) => void,
-    placeholder: string,
-  ) {
-    super(app);
-    this.setPlaceholder(placeholder);
-  }
-  getItems(): TFolder[] {
-    const folders: TFolder[] = [];
-    const visit = (parent: TFolder) => {
-      for (const child of parent.children)
-        if (child instanceof TFolder) {
-          folders.push(child);
-          visit(child);
-        }
-    };
-    visit(this.app.vault.getRoot());
-    return folders;
-  }
-  getItemText(folder: TFolder): string {
-    return folder.path;
-  }
-  onChooseItem(folder: TFolder): void {
-    this.choose(folder.path);
   }
 }
 
@@ -199,10 +170,9 @@ export class ExplorerSettingsTab extends PluginSettingTab {
         ],
       },
     ];
-    // Hiding these controls must not erase desktop-configured exclusions.
     if (!Platform.isMobile)
       groups.push({
-        heading: t("ordering"),
+        heading: t("advanced"),
         items: [
           {
             name: t("exclusions"),
@@ -212,6 +182,24 @@ export class ExplorerSettingsTab extends PluginSettingTab {
           },
         ],
       });
+    groups.push({
+      heading: t("backupHeading"),
+      items: [
+        {
+          name: t("backupActions"),
+          desc: t("backupHelp"),
+          aliases: ["JSON", "backup", "restore", "备份", "恢复"],
+          render: (setting) => {
+            setting.addButton((b) =>
+              b.setButtonText(t("exportBackup")).onClick(() => openExport(p)),
+            );
+            setting.addButton((b) =>
+              b.setButtonText(t("restoreBackup")).onClick(() => chooseBackup(p, setting.controlEl)),
+            );
+          },
+        },
+      ],
+    });
     if (p.store.error)
       groups.unshift({
         heading: t("dataRecovery"),

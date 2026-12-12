@@ -40,7 +40,11 @@ export class OrderEditor {
   private removed = new Map<string, Set<string>>();
   private deletes: string[] = [];
   rules: string[];
-  constructor(order: Order, rules: string[]) {
+  constructor(
+    order: Order,
+    rules: string[],
+    public pendingNativeFolders: string[] = [],
+  ) {
     this.order = Object.assign(Object.create(null) as Order, order);
     this.rules = [...rules];
   }
@@ -58,6 +62,7 @@ export class OrderEditor {
     alias?: [string, string],
   ): Sequence | undefined {
     if (excluded(path, this.rules)) return;
+    if (this.pendingNativeFolders.includes(path)) baseline = undefined;
     let target = this.edited.get(path);
     if (target) return target;
     if (!baseline && !Object.hasOwn(this.order, path)) return;
@@ -91,6 +96,7 @@ export class OrderEditor {
   apply(change: StableChange) {
     if (change.kind === "rename" && change.from === change.to) return;
     if (change.kind === "delete") {
+      this.pendingNativeFolders = this.pendingNativeFolders.filter((path) => !within(path, change.path));
       this.deletes.push(change.path);
       return;
     }
@@ -140,6 +146,7 @@ export class OrderEditor {
       this.initialized.add(change.to + path.slice(change.from.length));
     }
     this.rules = renameExclusions(this.rules, change.from, change.to);
+    this.pendingNativeFolders = renameExclusions(this.pendingNativeFolders, change.from, change.to);
   }
   result(): Order {
     this.flushDeletes();
@@ -159,11 +166,17 @@ export class StableOrder {
     const before = this.baselines.get(path);
     // A sorter can run after a path changed but before our vault event listener.
     // Never replace the old-name baseline with that already-mutated list.
-    if (
-      before &&
-      (before.members.size !== names.length || names.some((name) => !before.members.has(name)))
-    )
-      return;
+    if (before) {
+      if (before.members.size !== names.length) return;
+      // The native sorter can repeatedly ask for an unchanged large directory.
+      // Keep the immutable baseline and membership set on that hot path.
+      if (
+        before.names.length === names.length &&
+        names.every((name, i) => before.names[i] === name)
+      )
+        return;
+      if (names.some((name) => !before.members.has(name))) return;
+    }
     this.baselines.set(path, sequence(names));
   }
   seedEmpty(path: string) {
@@ -191,8 +204,16 @@ export class StableOrder {
     }
     return this.captured.get(path);
   }
-  stage(change: FileChange, saved: Order, rules: string[]): StableChange {
-    this.editor ??= new OrderEditor(saved, rules);
+  awaitsConversion(path: string, saved: string[]): boolean {
+    return (this.editor?.pendingNativeFolders ?? saved).includes(path);
+  }
+  stage(
+    change: FileChange,
+    saved: Order,
+    rules: string[],
+    pendingNativeFolders: string[] = [],
+  ): StableChange {
+    this.editor ??= new OrderEditor(saved, rules, pendingNativeFolders);
     let prepared: StableChange;
     if (change.kind === "rename") {
       prepared = {
@@ -256,15 +277,21 @@ export class StableOrder {
   startBatch() {
     this.captured.clear();
   }
-  rebase(saved: Order, pending: StableChange[], rules: string[]) {
+  rebase(saved: Order, pending: StableChange[], rules: string[], pendingNativeFolders: string[] = []) {
     this.editor = undefined;
     this.captured.clear();
     if (pending.length) {
-      this.editor = new OrderEditor(saved, rules);
+      this.editor = new OrderEditor(saved, rules, pendingNativeFolders);
       for (const change of pending) this.editor.apply(change);
     }
   }
-  accept(saved: Order, pending: StableChange[], rules: string[], committed: StableChange[]) {
+  accept(
+    saved: Order,
+    pending: StableChange[],
+    rules: string[],
+    committed: StableChange[],
+    pendingNativeFolders: string[] = [],
+  ) {
     const parents = new Set<string>();
     for (const change of committed) {
       if (change.kind === "rename") {
@@ -295,7 +322,7 @@ export class StableOrder {
           if (within(path, change.path)) this.baselines.delete(path);
       }
     }
-    this.rebase(saved, pending, rules);
+    this.rebase(saved, pending, rules, pendingNativeFolders);
   }
   forget(path: string) {
     this.baselines.delete(path);

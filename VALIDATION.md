@@ -1,5 +1,20 @@
 # Validation
 
+## Stable folder order and portable backups (0.6.0, 2026-12-12)
+
+Verified in Obsidian Sandbox on Windows with Obsidian 1.15.1 (installer 1.15.0) and a Quiet Tree development build based on 0.5.0. Lint, typecheck, build and all 94 automated tests passed.
+
+- One existing Sandbox folder had seven visible entries and an additional indexed child omitted from the upstream listing. All seven visible entries matched the pre-upgrade snapshot in both the explorer and the saved order after reload. Automated coverage also exercises offline names, root order, filtered and incomplete listings, an unavailable folder, and retry after a failed migration backup or save.
+- The desktop host passed 22 stable-order, 18 drag-feedback, 9 layout/cache and 18 migration/backup checks. These cover the actual folder context menu and command registry, silent same-folder moves, successful cross-folder moves, cancellation, a second explorer in a popout, and a JSON export and confirmed restore through settings. The desktop test supplies a File at the OS chooser boundary. The background Sandbox window used unthrottled animation frames for the layout/cache check.
+- At 390 × 760, mobile emulation passed 16 migration/backup checks and 18 drag-feedback checks, including the vault JSON picker, preview controls and touch cancellation. Physical iOS/Android devices and the declared minimum Obsidian 1.8.7 were not exercised in this run.
+- Restore rechecks the preview against the latest data, preserves unrecorded siblings and offline ranks, and skips excluded directories. Tests include a stale preview and a failed save.
+
+- With 5,000 temporary notes, the median of 11 warm sorter calls on one 2,000-note folder was 1.0 ms with Quiet Tree disabled, 1.4 ms with the plugin enabled and no ranks, and 1.6 ms with all entries ranked in reverse. A last-to-first move retained all 2,000 entries. Enabling the plugin and binding the explorer in the running app took 54.6 ms. The background window did not provide visible scrolling or paint timings in this run.
+
+Run each host script separately in the named Sandbox with an initialized file explorer. Each checks the vault name. The large-vault probe temporarily disables and enables Quiet Tree to measure the same tree. The scripts remove their generated fixture directories after testing.
+
+`tests/native-stable-order.js`, `tests/native-backup-regression.js`, `tests/native-drag-feedback.js`, `tests/native-p0-regression.js`, `tests/native-large-vault.js`.
+
 ## Unreleased: remove the vertical drag guide
 
 Removed the vertical overlay and its drawing/cleanup code and CSS. The horizontal insertion line, hollow starting point, theme-derived indentation, and folder chooser remain. Updated the documentation preview to show the current interaction.
@@ -18,7 +33,7 @@ The language setting includes a localized description. Scoped alignment keeps it
 
 The local test build adds guides for last-child boundary choices (including a no-op), an Esc hint in the lifted mouse card, and a touch-only cancel drop area. The card avoids the chooser so the Esc hint remains readable. Entering the cancel area clears drop targets and pauses autoscroll; release coordinates decide cancellation.
 
-`tests/native-drag-feedback.js` is restricted to **Obsidian Sandbox**. It creates a small `Quiet Tree 交互测试` fixture, exercises native pointer/touch events, advances the drag resolver explicitly so minimized-window frame throttling cannot affect the assertions, and verifies exact data preservation after cancellation. It also verifies that the Sandbox's converted data can save real reorders. Run on desktop and mobile emulation, then return Sandbox to desktop mode. Physical iPhone testing remains outstanding.
+`tests/native-drag-feedback.js` is restricted to **Obsidian Sandbox**. It creates and cleans up a unique `QT-drag-…` fixture, exercises native pointer/touch events, advances the drag resolver explicitly so minimized-window frame throttling cannot affect the assertions, and verifies exact data preservation after cancellation. It also verifies that the Sandbox's converted data can save real reorders. Run on desktop and mobile emulation, then return Sandbox to desktop mode. Physical iPhone testing remains outstanding.
 
 Sandbox's old settings and separate sort file were initially converted manually. The local build now includes a tested one-time runtime upgrade for both 0.2.x standalone orders and 0.3.0 unversioned snapshots, adding top-level `dataVersion: 1`. It backs up before writing, refuses unknown future versions, and leaves missing legacy files pending rather than saving empty order. Corrupt data has an explicit backup-and-reset confirmation in settings. These changes were validated in Sandbox before release; no files were copied into work.
 

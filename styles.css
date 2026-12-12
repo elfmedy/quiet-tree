@@ -1,3 +1,12 @@
+.qt-backup-actions .setting-item-info {
+  display: none;
+}
+.qt-backup-actions .setting-item-control {
+  width: 100%;
+  flex-wrap: wrap;
+  gap: var(--size-4-2);
+}
+
 .qt-explorer[data-qt-trigger="handle"] .tree-item-self.qt-sortable {
   position: relative;
   padding-inline-end: 28px;

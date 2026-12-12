@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { TFolder } from "obsidian";
-import { attachSort, compatibleExplorer } from "../src/native.ts";
+import { attachSort, compatibleExplorer, readNativeSequence } from "../src/native.ts";
 import QuietTreePlugin from "../src/main.ts";
 import { DataStore } from "../src/data.ts";
 import { StableOrder } from "../src/stable-order.ts";
@@ -79,6 +79,30 @@ test("native baselines exclude unsupported children and reject incomplete search
     view.getSortedFolderItems(folder).map((item) => item.file.name),
     ["Z.md", "B.canvas", "C.base"],
   );
+  restore();
+});
+
+test("migration captures unwrapped order only from complete unfiltered views", () => {
+  const { view, folder, items } = explorer();
+  const restore = attachSort(view, { rules: [], order: { "/": ["C.base", "B.canvas"] } });
+  assert.deepEqual(readNativeSequence(view, folder), ["A.md", "B.canvas", "C.base"]);
+  view.searchQuery = "A";
+  assert.equal(readNativeSequence(view, folder), undefined);
+  view.searchQuery = "";
+  const missing = { path: "Waiting.md", name: "Waiting.md", extension: "md" };
+  folder.children.push(missing);
+  assert.equal(readNativeSequence(view, folder), undefined);
+  view.fileItems[missing.path] = { file: missing };
+  items.push(view.fileItems[missing.path]);
+  assert.deepEqual(readNativeSequence(view, folder), ["A.md", "B.canvas", "C.base", "Waiting.md"]);
+  restore();
+});
+
+test("migration honors an upstream sorter that intentionally hides an indexed sibling", () => {
+  const {view, folder, items} = explorer();
+  view.getSortedFolderItems = () => [items[2], items[0]];
+  const restore = attachSort(view, { rules: [], order: { "/": ["A.md"] } });
+  assert.deepEqual(readNativeSequence(view, folder), ["C.base", "A.md"]);
   restore();
 });
 
@@ -224,6 +248,25 @@ async function pluginFixture(initial) {
     },
   };
 }
+
+test("restore rereads sync, refuses stale previews and preserves changes outside the backup", async () => {
+  const { plugin, content, external, io } = await pluginFixture({ A: ["B", "A"], Other: ["K"] });
+  const backup = await plugin.exportOrder();
+  backup.folders = { A: ["A", "B"] };
+  const first = await plugin.previewBackup(backup);
+  external({ A: ["C", "B", "A"], Other: ["L"] });
+  await assert.rejects(plugin.restoreBackup(backup, first.signature), /previewChanged/);
+  const second = await plugin.previewBackup(backup);
+  const save = io.save;
+  io.save = async () => {
+    throw Error("disk full");
+  };
+  await assert.rejects(plugin.restoreBackup(backup, second.signature), /disk full/);
+  assert.deepEqual(content().A, ["C", "B", "A"]);
+  io.save = save;
+  await plugin.restoreBackup(backup, second.signature);
+  assert.deepEqual(content(), { A: ["A", "B", "C"], Other: ["L"] });
+});
 
 test("a burst of renames/deletions commits once and keeps event chronology", async () => {
   const { plugin, stats, content } = await pluginFixture({

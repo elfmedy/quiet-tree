@@ -5,6 +5,7 @@ await mkdir("test-results", { recursive: true });
 await build({
   entryPoints: [
     "tests/order.test.mjs",
+    "tests/backup.test.mjs",
     "tests/explorer.test.mjs",
     "tests/compatibility.test.mjs",
     "tests/performance.test.mjs",
@@ -22,6 +23,7 @@ const result = spawnSync(
   [
     "--test",
     "test-results/order.test.mjs",
+    "test-results/backup.test.mjs",
     "test-results/explorer.test.mjs",
     "test-results/compatibility.test.mjs",
     "test-results/performance.test.mjs",

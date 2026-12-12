@@ -71,11 +71,70 @@ export function snapshot(app: App, view: NativeExplorer): Snapshot {
   visit(app.vault.getRoot(), 0);
   return { tree, rows: flattenTree(tree, expanded) };
 }
+const upstreamSort = new WeakMap<NativeExplorer, NativeExplorer["getSortedFolderItems"]>();
+
+function completeListing(view: NativeExplorer, folder: TFolder, items: NativeItem[]): boolean {
+  const paths = new Set(items.map((item) => item.file.path));
+  let visibleCount = 0;
+  return (
+    folder.children.every((file) => {
+      if (!Object.hasOwn(view.fileItems, file.path)) return true;
+      visibleCount++;
+      return paths.has(file.path);
+    }) &&
+    paths.size === visibleCount &&
+    paths.size === items.length
+  );
+}
+
+// During migration missing virtual items must not turn a partial projection
+// into a permanent rank. Older explorers can also omit unsupported files.
+function migrationListingReady(view: NativeExplorer, folder: TFolder, items: NativeItem[]) {
+  if (view.searchQuery || (!folder.isRoot() && !view.fileItems[folder.path])) return false;
+  // A sibling plugin can deliberately omit an indexed item from this view.
+  // Adopt exactly the rows returned upstream once the underlying index is ready.
+  const children = new Set(folder.children);
+  if (
+    !items.every((item) => children.has(item.file)) ||
+    new Set(items.map((item) => item.file.path)).size !== items.length
+  )
+    return false;
+  const host = (
+    view as NativeExplorer & {
+      app?: {
+        vault?: { getConfig?: (key: string) => unknown };
+        viewRegistry?: { isExtensionRegistered?: (ext: string) => boolean };
+      };
+    }
+  ).app;
+  return folder.children.every((child) => {
+    if (Object.hasOwn(view.fileItems, child.path)) return true;
+    const extension = (child as TAbstractFile & { extension?: string }).extension;
+    return (
+      typeof extension === "string" &&
+      host?.vault?.getConfig?.("showUnsupportedFiles") === false &&
+      host?.viewRegistry?.isExtensionRegistered?.(extension) === false
+    );
+  });
+}
+
+export function readNativeSequence(view: NativeExplorer, folder: TFolder): string[] | undefined {
+  try {
+    const sort = upstreamSort.get(view) ?? view.getSortedFolderItems;
+    const items = sort.call(view, folder);
+    if (migrationListingReady(view, folder, items)) return items.map((item) => item.file.name);
+  } catch {
+    // A temporarily incompatible upstream view cannot supply migration data.
+    // Keep the legacy snapshot intact and try another mounted explorer.
+  }
+}
+
 export function attachSort(
   view: NativeExplorer,
   store: DataStore,
   onError: (error: unknown) => void = console.error,
   stable?: StableOrder,
+  conversionReady?: () => void,
 ): () => void {
   if (!compatibleExplorer(view)) throw new Error("unavailable");
   const original = view.getSortedFolderItems;
@@ -103,20 +162,18 @@ export function attachSort(
     }
     try {
       if (!active || excluded(folder.path, stable?.rules(store.rules) ?? store.rules)) return items;
+      if (stable?.awaitsConversion(folder.path, store.settings?.pendingNativeFolders ?? [])) {
+        if (migrationListingReady(this, folder, items)) conversionReady?.();
+        return items;
+      }
       const names =
         stable?.names(folder.path, store.order[folder.path]) ?? store.order[folder.path];
       const result = sortItems(items, names, (item) => item.file.name);
       if (stable) {
-        const paths = new Set(result.map((item) => item.file.path));
-        // Native explorers omit unsupported/hidden entries even without a search.
-        // Compare with native items, not every filesystem child; never fabricate rows.
-        const visible = folder.children.filter((file) => Object.hasOwn(this.fileItems, file.path));
-        const complete =
-          paths.size === visible.length && visible.every((file) => paths.has(file.path));
         stable.observe(
           folder.path,
           result.map((item) => item.file.name),
-          complete,
+          completeListing(this, folder, result),
         );
       }
       failed.delete(folder.path);
@@ -126,9 +183,11 @@ export function attachSort(
       return items;
     }
   }
+  upstreamSort.set(view, original);
   view.getSortedFolderItems = sorted;
   const restore = () => {
     active = false;
+    upstreamSort.delete(view);
     if (view.getSortedFolderItems === sorted) {
       if (hadOwn) view.getSortedFolderItems = original;
       else delete (view as Partial<NativeExplorer>).getSortedFolderItems;

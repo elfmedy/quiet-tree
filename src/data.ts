@@ -1,10 +1,13 @@
-import { parseOrder, relativePath, withoutExcluded, type Order } from "./order";
+import { excluded, parseOrder, relativePath, withoutExcluded, type Order } from "./order";
 import { loadSettings, readSettings, type Settings } from "./settings-data";
 
 /** Keep the entire ordering in one array-valued key for settings JSON sync. */
 export type OrderState = [1, [string, string[]][]];
 export const DATA_VERSION = 1;
-export type PluginData = Settings & { dataVersion: typeof DATA_VERSION; orderState: OrderState };
+export type PluginData = Omit<Settings, "pendingNativeFolders"> & { nativeFolders?: string[] } & {
+  dataVersion: typeof DATA_VERSION;
+  orderState: OrderState;
+};
 export interface LegacyOrder {
   path: string;
   text: string;
@@ -51,6 +54,7 @@ export class DataStore {
   constructor(
     private io: DataIO,
     private defaults: string[],
+    private nativeSequence?: (path: string) => string[] | undefined,
   ) {
     this.settings = loadSettings(null, defaults);
   }
@@ -76,7 +80,22 @@ export class DataStore {
     if (raw === null || raw === undefined)
       return { settings: loadSettings(null, this.defaults), order: Object.create(null) as Order };
     const { settings, order, legacy, versioned } = await this.decode(raw);
-    if (!versioned) await this.replace(raw, this.encode(settings, order), legacy);
+    // The preview build kept dormant manual ranks alongside a native-mode flag.
+    // Freeze the upstream display, never those dormant ranks. Leave unresolved
+    // paths in the legacy representation until their full explorer view exists.
+    const pending = settings.pendingNativeFolders;
+    settings.pendingNativeFolders = pending.filter((path) => {
+      if (excluded(path, settings.excluded)) return false;
+      const visible = this.nativeSequence?.(path);
+      if (!visible) return true;
+      order[path] = [...new Set([...visible, ...(order[path] ?? [])])];
+      return false;
+    });
+    if (!versioned || settings.pendingNativeFolders.length !== pending.length) {
+      const upgraded = this.encode(settings, order);
+      readOrderState(upgraded.orderState);
+      await this.replace(raw, upgraded, legacy);
+    }
     return { settings, order: withoutExcluded(order, settings.excluded) };
   }
   private async decode(raw: unknown) {
@@ -127,7 +146,13 @@ export class DataStore {
     }
   }
   private encode(settings: Settings, order: Order): PluginData {
-    return { dataVersion: DATA_VERSION, ...settings, orderState: [1, Object.entries(order)] };
+    const { pendingNativeFolders, ...preferences } = settings;
+    return {
+      dataVersion: DATA_VERSION,
+      ...preferences,
+      ...(pendingNativeFolders.length ? { nativeFolders: pendingNativeFolders } : {}),
+      orderState: [1, Object.entries(order)],
+    };
   }
   load(): Promise<boolean> {
     return this.serial(async () => {

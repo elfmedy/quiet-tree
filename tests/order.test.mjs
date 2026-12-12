@@ -198,6 +198,44 @@ test("snapshot is a single versioned array and rejects partial, duplicate or mal
     "constructor",
   ]);
 });
+test("preview migration backs up first, adopts visible ranks, and waits for missing folders", async () => {
+  const original = {
+    dataVersion: 1,
+    nativeFolders: ["/", "Later"],
+    orderState: snapshot({
+      "/": ["Z", "X", "Offline"],
+      Later: ["D", "B"],
+      Manual: ["Z", "A"],
+    }),
+  };
+  const io = memory(original);
+  let ready = false;
+  const store = new DataStore(io, [], (path) =>
+    path === "/" ? ["X", "Z"] : ready ? ["B", "D"] : undefined,
+  );
+  io.failBackup = true;
+  await assert.rejects(store.load(), /migrationBackupFailed/);
+  assert.deepEqual(io.data, original);
+  assert.equal(io.writes, 0);
+  io.failBackup = false;
+  io.fail = true;
+  await assert.rejects(store.load(), /migrationSaveFailed/);
+  assert.deepEqual(io.data, original);
+  io.fail = false;
+  await store.load();
+  assert.deepEqual(io.backups[0].data, original);
+  assert.deepEqual(store.order["/"], ["X", "Z", "Offline"]);
+  assert.deepEqual(store.order.Manual, ["Z", "A"]);
+  assert.deepEqual(io.data.nativeFolders, ["Later"]);
+  ready = true;
+  await store.load();
+  assert.deepEqual(store.order.Later, ["B", "D"]);
+  assert.equal(Object.hasOwn(io.data, "nativeFolders"), false);
+  const writes = io.writes;
+  await store.load();
+  assert.equal(io.writes, writes);
+});
+
 test("new device loads without writing defaults or probing old files", async () => {
   const io = memory(),
     store = new DataStore(io, ["assets"]);
